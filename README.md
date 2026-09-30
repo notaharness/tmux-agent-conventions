@@ -1,6 +1,6 @@
 # Shared tmux agent-session metadata
 
-**First draft — 2026-09-30. Proposed schema: `1`. Working namespace: `@session-*`.**
+**First draft — 2026-09-30. Proposed schema: `1`. Namespace: `@session-*`.**
 This is a proposal, not an existing cross-vendor standard or a claim of vendor adoption.
 
 A launcher or agent adapter publishes a small record on a tmux session. Another
@@ -36,17 +36,67 @@ format lookup can obscure where a value was set. Use local `show-options` withou
 `-A`/`-g` for authoritative discovery. Hooks can supply lifecycle events but no global
 hook installation is required. See the [tmux manual](https://man.openbsd.org/tmux#OPTIONS).
 
-`@session-*` is reserved by this proposal for reviewed shared meanings. Private keys
-use `@<vendor>-*` (for example `@orchestra-last-report`); projects should choose a
-recognizable, collision-resistant prefix. This is social coordination, not a tmux
-namespace reservation. Experimental keys MUST stay in a vendor namespace.
+The **entire `@session-` prefix** belongs to this convention, including extensions.
+Users should treat every option under it as convention metadata, not a personal
+option name. This convention claims no names outside that prefix: every other user
+option name remains available to users and other tools under their own agreements.
+This is a naming agreement, not a reservation enforced by tmux.
 
-Propose additions in this repository with semantics, scope, encoding, owner,
+Shared keys use `@session-<name>`. Vendor extensions MUST use
+`@session-x-<vendor>-<name>`, for example `@session-x-orchestra-last-report`;
+`@<vendor>-*` is not an extension namespace for this convention. Extensions use the
+same session scope, encoding, size limits and ownership rules as core keys, and count
+toward the record's total size. Only their registered vendor defines their semantics;
+readers without that extension's contract ignore them. Owners MUST preserve unknown
+extensions and MUST NOT clear the whole prefix indiscriminately.
+
+Vendor identifiers MUST be registered in this document before publishing extensions.
+Use a unique lowercase token matching `[a-z][a-z0-9]{0,63}`; no reverse-DNS spelling
+is required. The single-token vendor component makes prefix boundaries unambiguous.
+Registration records a project/owner and resolves collisions before use; identifiers
+are never reassigned. Local experiments use the developer's registered project token.
+
+| Vendor token | Project/owner |
+| --- | --- |
+| `orchestra` | notaharness/plugins — Orchestra |
+| `n10` | notaharness/n10 |
+
+These initial allocations describe this proposal, not adoption by either project.
+Agent/launcher values are a separate vocabulary: initially `claude`, `codex`, `gemini`,
+`copilot`, `opencode`, `n10`, `orchestra`. Other distinctive agent/launcher tokens
+remain readable without registering an extension namespace.
+
+Propose shared additions in this repository with semantics, scope, encoding, owner,
 lifecycle and examples, plus use cases from two independent implementations. Merge
-into this document before calling a key shared. Maintain a small registry here of
-agent/launcher tokens; initially `claude`, `codex`, `gemini`, `copilot`, `opencode`,
-`n10`, `orchestra`. These are identifiers, not endorsements or implementation claims.
-Other projects may use a distinctive token without blocking discovery.
+into this document before calling a key shared. Experiments remain vendor extensions
+until reviewed; the `x-` component identifies vendor ownership, not instability.
+
+### Rationale and extension promotion
+
+[RFC 6648](https://www.rfc-editor.org/rfc/rfc6648.html) deprecates the historical
+`X-` convention in application protocols, including HTTP: deployed extensions often
+become standards, and renaming them creates compatibility costs and persistent aliases.
+Vendor qualification addresses collisions, but does not eliminate that promotion
+cost. This draft deliberately keeps `x-` to make vendor ownership visible within one
+reserved namespace; it does not claim to follow the RFC's recommendation against
+such prefixes. The following versioned transition bounds the cost:
+
+1. Approve a shared key with its own explicit semantics and translation from the
+   extension; do not merely strip `x-<vendor>-`.
+2. Add the shared key alongside the extension within the current major. An upgraded
+   writer may publish both from one source of truth for older vendor readers.
+   Shared readers read **only the shared key**; vendor readers read their documented
+   key. Readers MUST NOT dual-read, fall back between, or merge the two values. A missing shared
+   value stays unknown, even when the extension exists.
+3. Declare the retirement major in the promotion entry. At that schema major bump,
+   writers MUST drop the promoted extension and readers MUST ignore it. Readers
+   supporting older majors may still use the older version's explicit vendor
+   contract, without dual-reading. Unrelated vendor extensions remain valid.
+
+For example, a hypothetical `@session-x-orchestra-task-label` could coexist with an
+approved `@session-task-label` in major 1, then be removed from major-2 records.
+These example keys are not allocated by this draft. No central migration rewrites
+sessions: owners opt into the new major by withdrawing and republishing their records.
 
 ## Core record
 
@@ -107,9 +157,9 @@ locally. Preserve path case and Unicode bytes; no Unicode normalization is impos
 If a path cannot be represented, omit the field rather than escaping or truncating it.
 
 Limits are **UTF-8 bytes**, imposed by this convention, not claims about tmux:
-4,096 per value, 256 for labels, 64 for tokens, 32,768 total for the shared record
-(counting values). Writers MUST reject/omit oversized values, never silently truncate
-identity fields. Readers MUST tolerate invalid/oversized fields by ignoring them.
+4,096 per value, 256 for labels, 64 for tokens, 32,768 total for the convention record
+(counting core and extension values). Writers MUST reject/omit oversized values,
+never silently truncate identity fields. Readers MUST tolerate invalid/oversized fields by ignoring them.
 Unset means absent; empty is treated as absent by readers. Do not write `null`, `none`
 or other sentinels. Timestamps use UTC seconds as above, not epoch or local time.
 
@@ -134,8 +184,8 @@ or other sentinels. Timestamps use UTC seconds as above, not epoch or local time
    available. A live shell/pane alone does not prove an agent is alive. Unexpected
    termination may leave stale tags; never automatically kill or adopt from them.
 6. Before replacing the agent, stop its reporter and clear runtime fields. Before
-   repurposing the session, remove version first, then owned shared fields. Session
-   destruction discards options. A restore tool must revalidate before republishing.
+   repurposing the session, remove version first, then owned core and extension
+   fields. Session destruction discards options. A restore tool must revalidate before republishing.
 
 Readers MUST tolerate disappearing sessions, absent fields, unknown keys/states,
 invalid values and dangling parent/pane references. Validate pane membership. Parent
@@ -149,8 +199,10 @@ new token/state values retain `1`; readers ignore what they do not understand.
 Never change the meaning or encoding of an existing key within a major version.
 Incompatible changes require a new major. Readers encountering an unsupported major
 may show an unsupported record but MUST NOT interpret it using version-1 semantics.
-No migration is required: old and new sessions coexist, and each owner republishes
-its own record when ready. Missing version means not participating in this convention.
+No central migration is required: old and new sessions coexist, and each owner
+republishes its own record when ready. Extension promotion follows the explicit
+coexistence and major-version retirement rules above. Missing version means not
+participating in this convention.
 
 ## Worked examples
 
@@ -225,21 +277,27 @@ Local sources checked on 2026-09-30 (targeted files, not whole-repository audits
   comment describes only kind and timestamp. Readers should not assume identical
   semantics merely because names match.
 
-| Existing `@orchestra-*` suffix | Proposed treatment |
-| --- | --- |
-| `agent`, `spawner` | Generalize to `agent`, `launcher`. Use the actual harness selected, not a fallback guess. |
-| `worktree-path` | Generalize to `worktree`, retaining canonical checkout identity. |
-| `repo` | Generalize for Git main-checkout paths; Orchestra `dir` players instead map this to `cwd` and omit `repo`. |
-| `branch` | **Do not copy blindly:** existing value is launch/task context and may be a detached directory name. Shared branch requires a fresh checkout observation; retain launch context privately. |
-| `session-type` | Keep private for now: n10 `worktree/shell/agent` and Orchestra `worktree/dir` classify different things. Shared version + agent identify participation. |
-| `orchestrator` | Generalize only a resolvable same-server logical parent to `parent`. Keep `claude:`, `codex:`, `tmux:<name>` and `beam:` report routing private. |
-| `orchestrator-config`, `claude-session` | Tool-specific config/resume identifiers; keep private. |
-| `last-report` | Tool-specific kind, timestamp and transport outcome; **not agent status**. No automatic DONE → idle or QUESTION → waiting conversion. |
-| `launching` | Tool-specific placeholder coordination; keep private. |
+These are proposed adapter mappings; the inspected tools still use `@orchestra-*`.
 
-Adapters may dual-write shared and existing tags from one source of truth. Shared
-readers prefer a supported shared record, never fill its missing fields from legacy
-tags. Legacy-only support is an explicit vendor adapter, not generic discovery.
+| Today's key | Proposed key(s) and semantics |
+| --- | --- |
+| `@orchestra-agent` | `@session-agent`: actual selected harness, not a fallback guess. |
+| `@orchestra-spawner` | `@session-launcher`: registering launcher. |
+| `@orchestra-worktree-path` | `@session-worktree`: canonical checkout identity. |
+| `@orchestra-repo` | `@session-repo` for a Git main checkout; `@session-cwd` for an Orchestra `dir` player's directory, omitting repo when not Git. |
+| `@orchestra-branch` | `@session-x-orchestra-branch`: preserve launch/task context, including detached directory labels. Populate `@session-branch` separately from a fresh checkout observation; never copy blindly. |
+| `@orchestra-session-type` | `@session-x-orchestra-session-type`: preserve vendor classification. n10 `worktree/shell/agent` and Orchestra `worktree/dir` classify different things; shared version + agent identify participation. |
+| `@orchestra-orchestrator` | `@session-x-orchestra-orchestrator`: preserve `claude:`, `codex:`, `tmux:<name>` and `beam:` routing. Also set `@session-parent` only when a same-server logical supervisor can be resolved. |
+| `@orchestra-orchestrator-config` | `@session-x-orchestra-orchestrator-config`: vendor reporting configuration. |
+| `@orchestra-claude-session` | `@session-x-orchestra-claude-session`: vendor conversation/resume ID. |
+| `@orchestra-last-report` | `@session-x-orchestra-last-report`: report kind, timestamp and transport outcome, **not agent status**. No automatic DONE → idle or QUESTION → waiting conversion. |
+| `@orchestra-launching` | `@session-x-orchestra-launching`: placeholder coordination. |
+
+Adapters may temporarily dual-write today's legacy tags and the mapped convention
+keys from one source of truth for existing consumers. New convention readers MUST
+NOT fall back to `@orchestra-*` or fill missing shared fields from extensions.
+Legacy-only support is a separate, explicit vendor adapter. This compatibility bridge
+does not reserve any names outside `@session-` or require users to surrender them.
 
 ## Other prior art actually checked
 
@@ -260,13 +318,11 @@ notifications are not substitutes for an authoritative session-local record.
 
 ## Open questions for Hermann
 
-1. Keep the broad `@session-*` prefix, or choose `@agent-session-*` before sharing?
-   Default: keep the requested working name until other implementers weigh in.
-2. Is one primary agent per session enough for v1? Default: yes; defer multi-agent
+1. Is one primary agent per session enough for v1? Default: yes; defer multi-agent
    pane records and aggregation rather than overload session keys.
-3. Should `repo` remain a main-checkout path compatible with n10, or identify Git's
+2. Should `repo` remain a main-checkout path compatible with n10, or identify Git's
    common directory to support bare/linked layouts better? Default: main checkout.
-4. Is an observation timestamp without a heartbeat sufficient? Default: optional
+3. Is an observation timestamp without a heartbeat sufficient? Default: optional
    refresh and reader-defined stale display; defer leases and an `exited` state.
-5. Do we need portable external parent/conversation IDs immediately? Default:
+4. Do we need portable external parent/conversation IDs immediately? Default:
    same-server parent only; retain Orchestra routing and resume IDs privately.
