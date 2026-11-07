@@ -3,6 +3,11 @@
 **First draft — 2026-09-30. Proposed schema: `1`. Namespace: `@session-*`.**
 This is a proposal, not an existing cross-vendor standard or a claim of vendor adoption.
 
+> This draft predates OSC 7501, the Program Status Protocol announced on 2026-10-06.
+> Released tmux does not support it yet. [OSC 7501 and tmux program status](#osc-7501-and-tmux-program-status)
+> describes how status in this convention changes once tmux does; the rest of the
+> record is unaffected.
+
 A launcher or agent adapter publishes a small record on a tmux session. Another
 launcher, dashboard or terminal tool can discover it without parsing session names,
 scraping terminal output or understanding the publisher's private metadata.
@@ -142,6 +147,8 @@ States are mutually exclusive:
 Prefer `waiting` when an explicit answer is required; otherwise `attention` for an
 outstanding review/incident, then `busy` or `idle`. Never equate a completed turn
 with process exit. Unknown/missing status displays as unknown, never idle.
+Where tmux exposes OSC 7501 program status, it takes precedence over this pair; see
+[OSC 7501 and tmux program status](#osc-7501-and-tmux-program-status).
 
 ## Encoding
 
@@ -191,6 +198,85 @@ Readers MUST tolerate disappearing sessions, absent fields, unknown keys/states,
 invalid values and dangling parent/pane references. Validate pane membership. Parent
 links are descriptive, may be cyclic or dangling, and MUST NOT trigger actions.
 Cache native IDs only within the current server lifetime; they are not durable IDs.
+
+## OSC 7501 and tmux program status
+
+This draft was written before the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+(OSC 7501, [announced 2026-10-06](https://mitchellh.com/writing/program-status-osc7501),
+revision 0.4 at the time of writing). A program sends `OSC 7501 ; state=… ST` to its
+terminal to report `idle`, `working`, `done`, `blocked` or `error`, or `clear` to
+remove its record. `blocked` may carry a `kind` of `permission`, `question` or `auth`;
+any report may carry `app`, `title`, a one-line `msg` and, while working or blocked,
+`progress`. Records belong to one pty and need no heartbeat. The terminal drops
+`working` and `blocked` when the attached process exits or a new shell prompt begins
+(OSC 133 `A`); `done` and `error` stay until the terminal decides they have been seen.
+Programs detect support with `OSC 7501 ; ? ST` and cannot read records back.
+
+The two cover different things. OSC 7501 says what the program in a pane is doing.
+This convention says what the session is: which agent, launched by what, bound to
+which workspace and supervised by whom. OSC 7501 carries no cwd, repository,
+worktree, branch, launcher or parent, so it replaces only the status pair.
+
+### State of tmux support
+
+As of 2026-11-07:
+
+- Released tmux ignores OSC 7501: it drops reports as an unknown OSC and does not
+  answer the probe. Claude Code reports only after a positive probe, so it stays
+  silent inside tmux. Codex reports without probing, and tmux drops those reports.
+- In [tmux#5713](https://github.com/tmux/tmux/issues/5713) the maintainer agreed to
+  a reduced form: one root record per pane, exposed as `program_state`,
+  `program_name` and `program_message` formats, ignoring `kind` and possibly
+  `title`, and clearing on OSC 133 `A` instead of on process exit, which tmux
+  cannot observe.
+- [tmux#5830](https://github.com/tmux/tmux/pull/5830), open and not yet reviewed,
+  implements that form as `#{pane_program_state}`, `#{pane_program_name}` and
+  `#{pane_program_message}`. It answers the probe, ignores reports that carry an
+  `id`, clears on OSC 133 `A`, RIS and respawn, and keeps `done`/`error` until the
+  pane is selected.
+
+Agent behavior above comes from those threads and adopters' reports; this repository
+has not tested it.
+
+### What changes once tmux exposes program status
+
+None of this applies until a tmux release ships the formats. Until then the status
+pair stands as specified above.
+
+1. **Readers prefer tmux's state.** For the pane named by `@session-pane`, a
+   non-empty `#{pane_program_state}` is the session's status, and `@session-status`
+   is ignored. An empty value means no report or an older tmux; the reader falls
+   back to `@session-status`, or shows unknown. Readers MUST NOT merge the two
+   sources into one value.
+2. **Writers stop duplicating it.** An adapter whose agent reports OSC 7501 to a
+   supporting tmux SHOULD NOT publish `@session-status`. The pair remains for
+   agents that do not report, for older tmux, and for states an adapter observes
+   that the agent cannot report itself.
+3. **States map onto version 1** as follows, until the vocabularies are aligned
+   (see [open question 5](#open-questions)):
+
+   | `#{pane_program_state}` | `@session-status` equivalent |
+   | --- | --- |
+   | `working` | `busy` |
+   | `idle` | `idle` |
+   | `blocked` | `waiting` |
+   | `done`, `error` | `attention` |
+   | empty or unrecognized | unknown |
+
+   Without `kind`, tmux cannot say whether `blocked` is a permission prompt or a
+   question. `#{pane_program_message}` carries the program's own text for display;
+   it has no machine meaning.
+4. **No observation timestamp.** tmux keeps no time for program status, so
+   `@session-status-at` has no counterpart. OSC 7501's lifetime rules take the
+   place of reader-defined staleness for that source.
+5. **Per-pane scope.** Status is read from the primary pane only. Helper panes'
+   states are not aggregated, consistent with one primary agent per session.
+6. **Separate identities.** `#{pane_program_name}` is the program's own `app`
+   token, such as `claude-code`; `@session-agent` is the launcher's token, such as
+   `claude`. Readers MUST NOT derive one from the other.
+
+Discovery, workspace binding, ownership, supervision and vendor extensions do not
+change: OSC 7501 has no equivalent for them.
 
 ## Versioning
 
@@ -262,20 +348,21 @@ tmux versions or agent integrations were tested.
 
 ## Starting point and compatibility
 
-Local sources checked on 2026-09-30 (targeted files, not whole-repository audits):
+Sources checked on 2026-09-30 (targeted files, not whole-repository audits):
 
-- `~/Documents/Code/Personal/kirby/libs/core/src/lib/session-identity.ts`: n10's
-  `ORCHESTRA_TAG`, identity parsing, matching and tag generation.
-- `~/Documents/Code/Personal/kirby/libs/terminal-tmux/AGENTS.md`: tag-before-launch
-  policy, exact targets, native pane lifecycle and no global hooks.
-- `~/.claude/plugins/cache/notaharness/orchestra/1.6.0/skills/orchestrator/scripts/`:
-  tag references in `spawn.sh`, `sessions.sh`, `adopt.sh`, `kill.sh`, plus relevant
-  `_lib.sh` and `_launch.sh` sections; constants in sibling
-  `skills/player/scripts/_routing.sh`.
-- Installed `~/.agents/skills/player/scripts/report.sh`: report delivery and outcome
-  recording. Its three-field report agrees with the plugin routing constants; n10's
-  comment describes only kind and timestamp. Readers should not assume identical
-  semantics merely because names match.
+- n10 at [`299ddce`](https://github.com/notaharness/n10/tree/299ddceecda24f48b78d103b5319db99ae0d5ef6):
+  [`libs/core/src/lib/session-identity.ts`](https://github.com/notaharness/n10/blob/299ddceecda24f48b78d103b5319db99ae0d5ef6/libs/core/src/lib/session-identity.ts)
+  for `ORCHESTRA_TAG`, identity parsing, matching and tag generation;
+  [`libs/terminal-tmux/AGENTS.md`](https://github.com/notaharness/n10/blob/299ddceecda24f48b78d103b5319db99ae0d5ef6/libs/terminal-tmux/AGENTS.md)
+  for the tag-before-launch policy, exact targets, native pane lifecycle and no
+  global hooks.
+- Orchestra 1.6.0, [notaharness/plugins at `1146715`](https://github.com/notaharness/plugins/tree/1146715f0b440f105959648399e8dab13e15d322/orchestra/skills):
+  tag references in `orchestrator/scripts/` `spawn.sh`, `sessions.sh`, `adopt.sh`
+  and `kill.sh`, plus relevant `_lib.sh` and `_launch.sh` sections; constants in
+  `player/scripts/_routing.sh`; report delivery and outcome recording in
+  `player/scripts/report.sh`. Its three-field report agrees with the routing
+  constants; n10's comment describes only kind and timestamp. Readers should not
+  assume identical semantics merely because names match.
 
 These are proposed adapter mappings; the inspected tools still use `@orchestra-*`.
 
@@ -311,12 +398,14 @@ These are bounded observations of the linked documentation/source as read on
 | [Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference) | `notify` invokes a command with a JSON payload. This is an integration point, not evidence of built-in `@session-*` publication or enough coverage for every status transition. No Codex source audit was performed. |
 | [tmux-agent-indicator README](https://github.com/accessd/tmux-agent-indicator) and [agent-state.sh](https://github.com/accessd/tmux-agent-indicator/blob/main/scripts/agent-state.sh) | Uses `@agent-indicator-*` for configuration and global environment entries `TMUX_AGENT_PANE_<id>_STATE` / `_AGENT` for runtime state. States include running, needs-input, done and off. Demonstrates existing pane-oriented state with different storage and semantics. |
 | [iTerm2 escape-code reference](https://iterm2.com/documentation-escape-codes.html) | OSC 1337 SetUserVar sets terminal variables with base64 values. This is terminal metadata, not tmux session options; no automatic bridge is specified here. |
+| [OSC 7501 Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), read 2026-11-07 | Per-pty program state reported by the program itself. It covers status only, and reaches tmux tools only once tmux supports it. See [OSC 7501 and tmux program status](#osc-7501-and-tmux-program-status). |
 
 No claim is made that Claude Code, Codex, iTerm2 or the indicator implement this draft.
-Hook-to-state mappings require integration-specific judgment; OSC, titles and terminal
-notifications are not substitutes for an authoritative session-local record.
+Hook-to-state mappings require integration-specific judgment. Titles and terminal
+notifications are not substitutes for an authoritative session-local record; OSC 7501
+status, once tmux exposes it, is the one exception, and only for status.
 
-## Open questions for Hermann
+## Open questions
 
 1. Is one primary agent per session enough for v1? Default: yes; defer multi-agent
    pane records and aggregation rather than overload session keys.
@@ -324,5 +413,10 @@ notifications are not substitutes for an authoritative session-local record.
    common directory to support bare/linked layouts better? Default: main checkout.
 3. Is an observation timestamp without a heartbeat sufficient? Default: optional
    refresh and reader-defined stale display; defer leases and an `exited` state.
+   OSC 7501 makes the same choice.
 4. Do we need portable external parent/conversation IDs immediately? Default:
    same-server parent only; retain Orchestra routing and resume IDs privately.
+5. Should `@session-status` adopt OSC 7501's states (`idle`, `working`, `done`,
+   `blocked`, `error`) and its `blocked` kinds before anything publishes version 1?
+   Default: yes. No tool publishes the status pair yet, so aligning now costs
+   nothing and removes the mapping table.
