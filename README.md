@@ -202,6 +202,10 @@ or other sentinels. Timestamps use UTC seconds as above, not epoch or local time
 6. Before replacing the agent, stop its reporter and clear runtime fields. Before
    repurposing the session, remove version first, then owned core and extension
    fields. Session destruction discards options. A restore tool must revalidate before republishing.
+7. Vendor extensions may appear on a session without `@session-version`; they do not
+   make it participate. A vendor may write its own extensions on a session whose
+   record another owner manages. That owner preserves them, and withdrawal removes
+   only the owner's own fields.
 
 Readers MUST tolerate disappearing sessions, absent fields, unknown keys/states,
 invalid values and dangling parent/pane references. Validate pane membership. Parent
@@ -374,19 +378,23 @@ These are proposed adapter mappings; the inspected tools still use `@orchestra-*
 | `@orchestra-agent` | `@session-agent`: actual selected harness, not a fallback guess. |
 | `@orchestra-spawner` | `@session-launcher`: registering launcher. |
 | `@orchestra-worktree-path` | `@session-worktree`: canonical checkout identity. |
-| `@orchestra-repo` | `@session-repo` for a Git main checkout; `@session-cwd` for an Orchestra `dir` player's directory, omitting repo when not Git. |
-| `@orchestra-branch` | `@session-x-orchestra-branch`: preserve launch/task context, including detached directory labels. Populate `@session-branch` separately from a fresh checkout observation; never copy blindly. |
-| `@orchestra-session-type` | `@session-x-orchestra-session-type`: preserve vendor classification. n10 `worktree/shell/agent` and Orchestra `worktree/dir` classify different things; shared version + agent identify participation. |
+| `@orchestra-repo` | `@session-repo` for a worktree session's Git main checkout. An Orchestra `dir` player publishes only `@session-cwd`, never `@session-worktree` or `@session-repo`. An n10 terminal tab's directory becomes `@session-x-n10-dir`. |
+| `@orchestra-branch` | `@session-x-orchestra-branch` or `@session-x-n10-branch`, by launcher: preserve launch/task context, including detached directory labels. Populate `@session-branch` separately from a fresh checkout observation; never copy blindly. |
+| `@orchestra-session-type` | `@session-x-orchestra-session-type` (`worktree/dir`) or `@session-x-n10-session-type` (`worktree/shell/agent`), by launcher: they classify different things. Shared version + agent identify participation; an n10 shell tab has no agent and does not participate. |
 | `@orchestra-orchestrator` | `@session-x-orchestra-orchestrator`: preserve `claude:`, `codex:`, `tmux:<name>` and `beam:` routing. Also set `@session-parent` only when a same-server logical supervisor can be resolved. |
 | `@orchestra-orchestrator-config` | `@session-x-orchestra-orchestrator-config`: vendor reporting configuration. |
 | `@orchestra-claude-session` | `@session-x-orchestra-claude-session`: vendor conversation/resume ID. |
 | `@orchestra-last-report` | `@session-x-orchestra-last-report`: report kind, timestamp and transport outcome, **not agent status**. No automatic DONE → `done` or QUESTION → `blocked` conversion. |
 | `@orchestra-launching` | `@session-x-orchestra-launching`: placeholder coordination. |
+| `@orchestra-target` | `@session-x-orchestra-target`: on an orchestrator's own session, the `claude:`/`codex:` target its players carry. Does not make that session participate. |
 
 Adapters may temporarily dual-write today's legacy tags and the mapped convention
 keys from one source of truth for existing consumers. New convention readers MUST
 NOT fall back to `@orchestra-*` or fill missing shared fields from extensions.
-Legacy-only support is a separate, explicit vendor adapter. This compatibility bridge
+Legacy-only support is a separate, explicit vendor adapter. A vendor adapter may
+treat a dual-written session whose mirrored legacy tags disagree with its record as
+written by a pre-convention release, and read that session wholly through its legacy
+adapter; it MUST NOT mix fields from the two. This compatibility bridge
 does not reserve any names outside `@session-` or require users to surrender them.
 
 ## Other prior art actually checked
