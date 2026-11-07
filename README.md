@@ -401,7 +401,7 @@ contract.
 | `@session-x-orchestra-orchestrator-config` | Absolute Claude config directory for a local `claude:` target | Orchestra |
 | `@session-x-orchestra-last-report` | `<KIND> <YYYY-MM-DDTHH:MM:SSZ> <outcome>` of the last delivered report. Not agent status | Orchestra, n10 |
 | `@session-x-orchestra-launching` | `1` while the placeholder pane exists | Orchestra |
-| `@session-x-orchestra-agent-provisional` | `1` while `@session-agent` is only Orchestra's guess for a resume whose harness is unknown; cleared once the harness that actually ran is recorded | Orchestra |
+| `@session-x-orchestra-agent-provisional` | `1` while `@session-agent` is only Orchestra's guess for a resume whose harness is unknown; cleared by whichever tool records the harness that actually ran | Orchestra, n10 |
 | `@session-x-orchestra-claude-session` | Claude conversation ID of a `dir` player | Orchestra |
 | `@session-x-orchestra-target` | On an orchestrator's own session, the `claude:`/`codex:` target its players carry | Orchestra, n10 |
 
