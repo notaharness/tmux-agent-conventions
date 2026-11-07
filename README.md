@@ -1,7 +1,8 @@
 # Shared tmux agent-session metadata
 
 **First draft — 2026-09-30, revised 2026-11-07. Proposed schema: `1`. Namespace: `@session-*`.**
-This is a proposal, not an existing cross-vendor standard or a claim of vendor adoption.
+This is a proposal, not a cross-vendor standard. n10 and Orchestra implement it; see
+[Implementations](#implementations).
 
 > This draft predates OSC 7501, the Program Status Protocol announced on 2026-10-06.
 > Released tmux does not support it yet. [OSC 7501 and tmux program status](#osc-7501-and-tmux-program-status)
@@ -38,7 +39,9 @@ Tmux accepts string user options beginning with `@`. `set-option` defaults to se
 scope; `-s`, `-w`, `-p` select server, window and pane scope, and `-g` selects global
 session/window defaults. Formats read options as `#{@name}`; global inheritance and
 format lookup can obscure where a value was set. Use local `show-options` without
-`-A`/`-g` for authoritative discovery. Hooks can supply lifecycle events but no global
+`-A`/`-g` for authoritative discovery. A reader MAY instead list every session in
+one call with `#{@session-…}` formats, provided it validates the required fields;
+it then accepts that a value set globally appears on every session. Hooks can supply lifecycle events but no global
 hook installation is required. See the [tmux manual](https://man.openbsd.org/tmux#OPTIONS).
 
 The **entire `@session-` prefix** belongs to this convention, including extensions.
@@ -66,7 +69,8 @@ are never reassigned. Local experiments use the developer's registered project t
 | `orchestra` | notaharness/plugins — Orchestra |
 | `n10` | notaharness/n10 |
 
-These initial allocations describe this proposal, not adoption by either project.
+Both projects publish records; their extensions are listed under
+[Implementations](#implementations).
 Agent/launcher values are a separate vocabulary: initially `claude`, `codex`, `gemini`,
 `copilot`, `opencode`, `n10`, `orchestra`. Other distinctive agent/launcher tokens
 remain readable without registering an extension namespace.
@@ -353,49 +357,65 @@ The examples, local-scope lookup (including a global-only version tag), and lite
 UTF-8 round-trip were exercised on tmux 3.4 using a private scratch socket. No other
 tmux versions or agent integrations were tested.
 
-## Starting point and compatibility
+## Implementations
 
-Sources checked on 2026-09-30 (targeted files, not whole-repository audits):
+n10 (from 1.0.0-beta.6, [notaharness/n10#396](https://github.com/notaharness/n10/pull/396))
+and Orchestra 2.0.0 ([notaharness/plugins#24](https://github.com/notaharness/plugins/pull/24))
+write and read only this convention. Both replaced their earlier private
+`@orchestra-*` tags outright: a session carrying only those is not recognised, and
+neither tool migrates one. Each reads records only from launchers `n10` and
+`orchestra`, so neither lists, attaches, adopts or kills another launcher's sessions.
 
-- n10 at [`299ddce`](https://github.com/notaharness/n10/tree/299ddceecda24f48b78d103b5319db99ae0d5ef6):
-  [`libs/core/src/lib/session-identity.ts`](https://github.com/notaharness/n10/blob/299ddceecda24f48b78d103b5319db99ae0d5ef6/libs/core/src/lib/session-identity.ts)
-  for `ORCHESTRA_TAG`, identity parsing, matching and tag generation;
-  [`libs/terminal-tmux/AGENTS.md`](https://github.com/notaharness/n10/blob/299ddceecda24f48b78d103b5319db99ae0d5ef6/libs/terminal-tmux/AGENTS.md)
-  for the tag-before-launch policy, exact targets, native pane lifecycle and no
-  global hooks.
-- Orchestra 1.6.0, [notaharness/plugins at `1146715`](https://github.com/notaharness/plugins/tree/1146715f0b440f105959648399e8dab13e15d322/orchestra/skills):
-  tag references in `orchestrator/scripts/` `spawn.sh`, `sessions.sh`, `adopt.sh`
-  and `kill.sh`, plus relevant `_lib.sh` and `_launch.sh` sections; constants in
-  `player/scripts/_routing.sh`; report delivery and outcome recording in
-  `player/scripts/report.sh`. Its three-field report agrees with the routing
-  constants; n10's comment describes only kind and timestamp. Readers should not
-  assume identical semantics merely because names match.
+### Records each tool publishes
 
-These are proposed adapter mappings; the inspected tools still use `@orchestra-*`.
+`@session-version` is written last, in the same tmux command queue as the rest of
+the record and before the agent starts. Neither tool publishes the status keys,
+`@session-branch`, `@session-label` or `@session-parent` yet.
 
-| Today's key | Proposed key(s) and semantics |
-| --- | --- |
-| `@orchestra-agent` | `@session-agent`: actual selected harness, not a fallback guess. |
-| `@orchestra-spawner` | `@session-launcher`: registering launcher. |
-| `@orchestra-worktree-path` | `@session-worktree`: canonical checkout identity. |
-| `@orchestra-repo` | `@session-repo` for a worktree session's Git main checkout. An Orchestra `dir` player publishes only `@session-cwd`, never `@session-worktree` or `@session-repo`. An n10 terminal tab's directory becomes `@session-x-n10-dir`. |
-| `@orchestra-branch` | `@session-x-orchestra-branch` or `@session-x-n10-branch`, by launcher: preserve launch/task context, including detached directory labels. Populate `@session-branch` separately from a fresh checkout observation; never copy blindly. |
-| `@orchestra-session-type` | `@session-x-orchestra-session-type` (`worktree/dir`) or `@session-x-n10-session-type` (`worktree/shell/agent`), by launcher: they classify different things. Shared version + agent identify participation; an n10 shell tab has no agent and does not participate. |
-| `@orchestra-orchestrator` | `@session-x-orchestra-orchestrator`: preserve `claude:`, `codex:`, `tmux:<name>` and `beam:` routing. Also set `@session-parent` only when a same-server logical supervisor can be resolved. |
-| `@orchestra-orchestrator-config` | `@session-x-orchestra-orchestrator-config`: vendor reporting configuration. |
-| `@orchestra-claude-session` | `@session-x-orchestra-claude-session`: vendor conversation/resume ID. |
-| `@orchestra-last-report` | `@session-x-orchestra-last-report`: report kind, timestamp and transport outcome, **not agent status**. No automatic DONE → `done` or QUESTION → `blocked` conversion. |
-| `@orchestra-launching` | `@session-x-orchestra-launching`: placeholder coordination. |
-| `@orchestra-target` | `@session-x-orchestra-target`: on an orchestrator's own session, the `claude:`/`codex:` target its players carry. Does not make that session participate. |
+| Session | Core keys | Extensions |
+| --- | --- | --- |
+| n10 worktree session | version, agent, launcher `n10`, pane, cwd (= worktree), worktree, repo | `x-n10-session-type` `worktree`, `x-n10-branch` |
+| n10 agent tab | version, agent, launcher `n10`, pane, cwd (local machine only) | `x-n10-session-type` `agent`, `x-n10-dir` |
+| n10 shell tab | none: no agent, so it does not participate | `x-n10-session-type` `shell`, `x-n10-dir` |
+| Orchestra worktree player | version, agent, launcher `orchestra`, pane, cwd (= worktree), worktree, repo | `x-orchestra-session-type` `worktree`, `x-orchestra-branch`, `-orchestrator`, `-orchestrator-config`, `-last-report`, `-launching` while starting |
+| Orchestra `dir` player | version, agent, launcher `orchestra`, pane, cwd; never worktree or repo | `x-orchestra-session-type` `dir`, `-orchestrator`, `-orchestrator-config`, `-last-report`, `-launching` while starting, `-claude-session` |
+| Orchestrator's own session | its owner's record, if any | `x-orchestra-target`; never makes the session participate |
 
-Adapters may temporarily dual-write today's legacy tags and the mapped convention
-keys from one source of truth for existing consumers. New convention readers MUST
-NOT fall back to `@orchestra-*` or fill missing shared fields from extensions.
-Legacy-only support is a separate, explicit vendor adapter. A vendor adapter may
-treat a dual-written session whose mirrored legacy tags disagree with its record as
-written by a pre-convention release, and read that session wholly through its legacy
-adapter; it MUST NOT mix fields from the two. This compatibility bridge
-does not reserve any names outside `@session-` or require users to surrender them.
+A session is a worktree session when both `@session-worktree` and `@session-repo` are
+set. Each tool publishes `@session-version` only on its own record, and only when
+the record is complete and valid.
+
+### Vendor extensions
+
+Extension semantics belong to the vendor; the other tool reads them under this
+contract.
+
+| Key | Value | Read by |
+| --- | --- | --- |
+| `@session-x-n10-session-type` | `worktree`, `agent` or `shell` | n10 |
+| `@session-x-n10-dir` | Absolute directory an n10 terminal tab was opened in | n10 |
+| `@session-x-n10-branch` | Branch the session was created for, unsanitized; a detached checkout's directory name. Task context, never a lookup key | n10, Orchestra |
+| `@session-x-orchestra-session-type` | `worktree` or `dir` | Orchestra |
+| `@session-x-orchestra-branch` | As `x-n10-branch`, for Orchestra's worktree players | Orchestra, n10 |
+| `@session-x-orchestra-orchestrator` | Reporting target: `claude:<id>`, `codex:<id>` or `tmux:<session>`, optionally prefixed `beam:<peer>/` | Orchestra, n10 |
+| `@session-x-orchestra-orchestrator-config` | Absolute Claude config directory for a local `claude:` target | Orchestra |
+| `@session-x-orchestra-last-report` | `<KIND> <YYYY-MM-DDTHH:MM:SSZ> <outcome>` of the last delivered report. Not agent status | Orchestra, n10 |
+| `@session-x-orchestra-launching` | `1` while the placeholder pane exists | Orchestra |
+| `@session-x-orchestra-claude-session` | Claude conversation ID of a `dir` player | Orchestra |
+| `@session-x-orchestra-target` | On an orchestrator's own session, the `claude:`/`codex:` target its players carry | Orchestra, n10 |
+
+When n10 replaces an agent with a fresh conversation, it unsets
+`@session-x-orchestra-orchestrator`, `-orchestrator-config`, `-last-report` and
+`-target`, as Orchestra's contract allows. Orchestra reads its routing extensions
+even on a session without a valid record, so a player can still report.
+
+### Known gaps
+
+- Both list sessions with `#{@…}` formats, so a value set globally appears on every
+  session.
+- Neither enforces the 32,768-byte record limit.
+- n10 respawns and checks the session's active pane, not `@session-pane`; a user's
+  split with another pane focused can diverge from the record.
 
 ## Other prior art actually checked
 
