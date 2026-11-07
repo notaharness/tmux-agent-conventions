@@ -377,8 +377,8 @@ the record and before the agent starts. Neither tool publishes the status keys,
 | n10 worktree session | version, agent, launcher `n10`, pane, cwd (= worktree), worktree, repo | `x-n10-session-type` `worktree`, `x-n10-branch` |
 | n10 agent tab | version, agent, launcher `n10`, pane, cwd (local machine only) | `x-n10-session-type` `agent`, `x-n10-dir` |
 | n10 shell tab | none: no agent, so it does not participate | `x-n10-session-type` `shell`, `x-n10-dir` |
-| Orchestra worktree player | version, agent, launcher `orchestra`, pane, cwd (= worktree), worktree, repo | `x-orchestra-session-type` `worktree`, `x-orchestra-branch`, `-orchestrator`, `-orchestrator-config`, `-last-report`, `-launching` while starting |
-| Orchestra `dir` player | version, agent, launcher `orchestra`, pane, cwd; never worktree or repo | `x-orchestra-session-type` `dir`, `-orchestrator`, `-orchestrator-config`, `-last-report`, `-launching` while starting, `-claude-session` |
+| Orchestra worktree player | version, agent, launcher `orchestra`, pane, cwd (= worktree), worktree, repo | `x-orchestra-session-type` `worktree`, `x-orchestra-branch`, `-orchestrator`, `-orchestrator-config`, `-last-report`, `-launching` while starting, `-agent-provisional` while the agent is a guess |
+| Orchestra `dir` player | version, agent, launcher `orchestra`, pane, cwd; never worktree or repo | `x-orchestra-session-type` `dir`, `-orchestrator`, `-orchestrator-config`, `-last-report`, `-launching` while starting, `-agent-provisional` while the agent is a guess, `-claude-session` |
 | Orchestrator's own session | its owner's record, if any | `x-orchestra-target`; never makes the session participate |
 
 A session is a worktree session when both `@session-worktree` and `@session-repo` are
@@ -401,6 +401,7 @@ contract.
 | `@session-x-orchestra-orchestrator-config` | Absolute Claude config directory for a local `claude:` target | Orchestra |
 | `@session-x-orchestra-last-report` | `<KIND> <YYYY-MM-DDTHH:MM:SSZ> <outcome>` of the last delivered report. Not agent status | Orchestra, n10 |
 | `@session-x-orchestra-launching` | `1` while the placeholder pane exists | Orchestra |
+| `@session-x-orchestra-agent-provisional` | `1` while `@session-agent` is only Orchestra's guess for a resume whose harness is unknown; cleared once the harness that actually ran is recorded | Orchestra |
 | `@session-x-orchestra-claude-session` | Claude conversation ID of a `dir` player | Orchestra |
 | `@session-x-orchestra-target` | On an orchestrator's own session, the `claude:`/`codex:` target its players carry | Orchestra, n10 |
 
@@ -416,6 +417,8 @@ even on a session without a valid record, so a player can still report.
 - Neither enforces the 32,768-byte record limit.
 - n10 respawns and checks the session's active pane, not `@session-pane`; a user's
   split with another pane focused can diverge from the record.
+- Orchestra's `@session-pane` checks fall back to the active pane when the recorded
+  pane no longer belongs to the session.
 
 ## Other prior art actually checked
 
