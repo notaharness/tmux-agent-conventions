@@ -1,6 +1,6 @@
 # Shared tmux agent-session metadata
 
-**First draft — 2026-09-30. Proposed schema: `1`. Namespace: `@session-*`.**
+**First draft — 2026-09-30, revised 2026-11-07. Proposed schema: `1`. Namespace: `@session-*`.**
 This is a proposal, not an existing cross-vendor standard or a claim of vendor adoption.
 
 > This draft predates OSC 7501, the Program Status Protocol announced on 2026-10-06.
@@ -123,7 +123,8 @@ All rows have **session** scope.
 | `@session-worktree` | Canonical absolute root of the assigned Git checkout, including a main checkout | Workspace adapter; binding change, never inferred from branch | `/home/alice/src/app-wt` |
 | `@session-repo` | Canonical absolute main checkout root, grouping linked worktrees; omit if unavailable or not Git | Workspace adapter; repository binding change | `/home/alice/src/app` |
 | `@session-branch` | Exact current local branch name of assigned checkout, without `refs/heads/`; omit for detached HEAD or unknown | Workspace adapter; registration and observed checkout changes | `feature/login` |
-| `@session-status` | One of the states below | Reporter; observed state transition or reconfirmation | `busy` |
+| `@session-status` | One of the states below | Reporter; observed state transition or reconfirmation | `working` |
+| `@session-status-kind` | With `blocked` only: `permission`, `question` or `auth`; omit when unknown | Reporter; with each status publication, unset for other states | `permission` |
 | `@session-status-at` | UTC RFC 3339 profile `YYYY-MM-DDTHH:MM:SSZ`; observation time of status | Reporter; every status publication, including refresh | `2026-09-30T12:00:00Z` |
 | `@session-label` | Human-readable text; no machine identity semantics | Owner or user through owner; rename/task relabel | `Review login flow` |
 | `@session-parent` | Native session ID, `$` followed by decimal digits, on this same server; logical supervising session | Owner; assignment/reassignment, unset on detachment | `$3` |
@@ -135,19 +136,26 @@ A branch value is a best-effort observation, never a lookup key. A disappeared p
 stays a dangling binding until the owner explicitly changes it; readers must not
 reassociate it by branch or basename.
 
-States are mutually exclusive:
+States are mutually exclusive and match OSC 7501's states and meanings:
 
 | State | Meaning |
 | --- | --- |
-| `busy` | Processing a task, including tool execution or automatic waits/retries. |
-| `idle` | Ready for new work; no outstanding request for intervention. |
-| `waiting` | Cannot proceed until a human/supervisor answers or grants permission. |
-| `attention` | Review or intervention requested, including an error or finished result awaiting review; not necessarily blocked on a specific answer. |
+| `idle` | At rest and ready for new work; nothing awaits the user. |
+| `working` | Processing a task, including tool execution and automatic waits or retries. |
+| `done` | Finished a task; the result has not been reviewed yet. |
+| `blocked` | Cannot continue until a human or supervisor acts. |
+| `error` | Failed and stopped. |
 
-Prefer `waiting` when an explicit answer is required; otherwise `attention` for an
-outstanding review/incident, then `busy` or `idle`. Never equate a completed turn
-with process exit. Unknown/missing status displays as unknown, never idle.
-Where tmux exposes OSC 7501 program status, it takes precedence over this pair; see
+`@session-status-kind` says what a `blocked` agent needs: `permission` to approve an
+action, `question` for a typed answer, `auth` for a login, token or credential.
+Readers treat an unrecognized kind as absent. OSC 7501's `clear` is not a state:
+to withdraw status, unset the status keys.
+
+Prefer `blocked` when the agent cannot continue without someone acting; otherwise
+`error` or `done` while a result awaits review, then `working` or `idle`. Never
+equate a completed turn with process exit. Unknown, missing or unrecognized status
+displays as unknown, never idle.
+Where tmux exposes OSC 7501 program status, it takes precedence over these keys; see
 [OSC 7501 and tmux program status](#osc-7501-and-tmux-program-status).
 
 ## Encoding
@@ -174,19 +182,20 @@ or other sentinels. Timestamps use UTC seconds as above, not epoch or local time
 
 1. The owner creates the session, writes known metadata and publishes version last.
    Initialize before starting the agent when feasible; do not invent an initial
-   busy/idle state. Required fields must be present before registration is valid.
+   status. Required fields must be present before registration is valid.
 2. Exactly one coordinated writer owns each field. The owner may delegate workspace
-   fields and the status pair. Readers MUST NOT repair or overwrite foreign tags.
+   fields and the status keys. Readers MUST NOT repair or overwrite foreign tags.
    Handoff stops the old writer before starting the replacement; the protocol
    provides no locking, compare-and-swap or ownership authentication.
-3. Publish status then its timestamp in one tmux command queue. This is not a
+3. Publish status, kind and timestamp in one tmux command queue, unsetting kind for
+   states other than `blocked`. This is not a
    transaction: readers tolerate partial records and mixed snapshots, retrying or
    showing unknown when needed. Status without a valid timestamp is unknown.
 4. `status-at` is the last observation, not necessarily the last transition and not
    a lease. Refresh is optional; there is no mandatory heartbeat or universal TTL.
    Readers show age and may mark stale using a disclosed local policy. Old timestamps
    do not prove death; future timestamps indicate clock skew, not extra freshness.
-5. On known agent exit, clear status and timestamp, retaining descriptive context
+5. On known agent exit, clear status, kind and timestamp, retaining descriptive context
    for a retained pane. Inspect the declared pane's native `pane_dead`/exit data when
    available. A live shell/pane alone does not prove an agent is alive. Unexpected
    termination may leave stale tags; never automatically kill or adopt from them.
@@ -215,7 +224,8 @@ Programs detect support with `OSC 7501 ; ? ST` and cannot read records back.
 The two cover different things. OSC 7501 says what the program in a pane is doing.
 This convention says what the session is: which agent, launched by what, bound to
 which workspace and supervised by whom. OSC 7501 carries no cwd, repository,
-worktree, branch, launcher or parent, so it replaces only the status pair.
+worktree, branch, launcher or parent, so it replaces only the status keys. This
+convention uses OSC 7501's state vocabulary so the two read the same.
 
 ### State of tmux support
 
@@ -244,28 +254,19 @@ None of this applies until a tmux release ships the formats. Until then the stat
 pair stands as specified above.
 
 1. **Readers prefer tmux's state.** For the pane named by `@session-pane`, a
-   non-empty `#{pane_program_state}` is the session's status, and `@session-status`
-   is ignored. An empty value means no report or an older tmux; the reader falls
+   non-empty `#{pane_program_state}` is the session's status, and the status keys
+   are ignored. An empty value means no report or an older tmux; the reader falls
    back to `@session-status`, or shows unknown. Readers MUST NOT merge the two
    sources into one value.
 2. **Writers stop duplicating it.** An adapter whose agent reports OSC 7501 to a
-   supporting tmux SHOULD NOT publish `@session-status`. The pair remains for
+   supporting tmux SHOULD NOT publish the status keys. They remain for
    agents that do not report, for older tmux, and for states an adapter observes
    that the agent cannot report itself.
-3. **States map onto version 1** as follows, until the vocabularies are aligned
-   (see [open question 5](#open-questions)):
-
-   | `#{pane_program_state}` | `@session-status` equivalent |
-   | --- | --- |
-   | `working` | `busy` |
-   | `idle` | `idle` |
-   | `blocked` | `waiting` |
-   | `done`, `error` | `attention` |
-   | empty or unrecognized | unknown |
-
-   Without `kind`, tmux cannot say whether `blocked` is a permission prompt or a
-   question. `#{pane_program_message}` carries the program's own text for display;
-   it has no machine meaning.
+3. **Same vocabulary.** `#{pane_program_state}` uses the states above, so readers
+   take it verbatim; an unrecognized value is unknown. tmux drops `kind`, so a
+   `blocked` state read from tmux has no kind, and readers MUST NOT fill it from
+   `@session-status-kind`. `#{pane_program_message}` carries the program's own text
+   for display; it has no machine meaning.
 4. **No observation timestamp.** tmux keeps no time for program status, so
    `@session-status-at` has no counterpart. OSC 7501's lifetime rules take the
    place of reader-defined staleness for that source.
@@ -309,7 +310,8 @@ tmux -u -S "$sock" set-option -t "$sid" @session-label 'Review login flow'
 tmux -u -S "$sock" set-option -t "$sid" @session-version 1
 
 # An adapter observing work begin:
-tmux -u -S "$sock" set-option -t "$sid" @session-status busy \; \
+tmux -u -S "$sock" set-option -t "$sid" @session-status working \; \
+  set-option -u -t "$sid" @session-status-kind \; \
   set-option -t "$sid" @session-status-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # Direct local read; no inherited options (-A), global (-g), or pane (-p) scope.
@@ -337,6 +339,7 @@ done
 
 # Clear status when the primary agent exits:
 tmux -u -S "$sock" set-option -u -t "$sid" @session-status \; \
+  set-option -u -t "$sid" @session-status-kind \; \
   set-option -u -t "$sid" @session-status-at
 # Cleanup this demonstration session only:
 tmux -u -S "$sock" kill-session -t "$sid"
@@ -377,7 +380,7 @@ These are proposed adapter mappings; the inspected tools still use `@orchestra-*
 | `@orchestra-orchestrator` | `@session-x-orchestra-orchestrator`: preserve `claude:`, `codex:`, `tmux:<name>` and `beam:` routing. Also set `@session-parent` only when a same-server logical supervisor can be resolved. |
 | `@orchestra-orchestrator-config` | `@session-x-orchestra-orchestrator-config`: vendor reporting configuration. |
 | `@orchestra-claude-session` | `@session-x-orchestra-claude-session`: vendor conversation/resume ID. |
-| `@orchestra-last-report` | `@session-x-orchestra-last-report`: report kind, timestamp and transport outcome, **not agent status**. No automatic DONE → idle or QUESTION → waiting conversion. |
+| `@orchestra-last-report` | `@session-x-orchestra-last-report`: report kind, timestamp and transport outcome, **not agent status**. No automatic DONE → `done` or QUESTION → `blocked` conversion. |
 | `@orchestra-launching` | `@session-x-orchestra-launching`: placeholder coordination. |
 
 Adapters may temporarily dual-write today's legacy tags and the mapped convention
@@ -416,7 +419,3 @@ status, once tmux exposes it, is the one exception, and only for status.
    OSC 7501 makes the same choice.
 4. Do we need portable external parent/conversation IDs immediately? Default:
    same-server parent only; retain Orchestra routing and resume IDs privately.
-5. Should `@session-status` adopt OSC 7501's states (`idle`, `working`, `done`,
-   `blocked`, `error`) and its `blocked` kinds before anything publishes version 1?
-   Default: yes. No tool publishes the status pair yet, so aligning now costs
-   nothing and removes the mapping table.
