@@ -1,5 +1,7 @@
 # Shared tmux agent-session metadata
 
+WORK IN PROGRESS!
+
 **First draft — 2026-09-30, revised 2026-11-10. Proposed schema: `1`. Namespace: `@session-*`.**
 This is a proposal, not a cross-vendor standard. n10 and Orchestra implement it; see
 [Implementations](#implementations).
